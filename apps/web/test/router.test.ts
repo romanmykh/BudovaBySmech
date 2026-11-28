@@ -20,6 +20,21 @@ function crossesBodies(pts: { x: number; y: number }[], boxes: { id: string; x: 
   return hits;
 }
 
+/** Length along which two polylines run closer than `gap` to each other. */
+function closeRun(a: { x: number; y: number }[], b: { x: number; y: number }[], gap: number): number {
+  let sum = 0;
+  for (let i = 1; i < a.length; i++) {
+    for (let j = 1; j < b.length; j++) {
+      const a0 = a[i - 1]!, a1 = a[i]!, b0 = b[j - 1]!, b1 = b[j]!;
+      const span = (p: number, q: number, r: number, s: number) =>
+        Math.max(0, Math.min(Math.max(p, q), Math.max(r, s)) - Math.max(Math.min(p, q), Math.min(r, s)));
+      if (a0.y === a1.y && b0.y === b1.y && Math.abs(a0.y - b0.y) < gap) sum += span(a0.x, a1.x, b0.x, b1.x);
+      if (a0.x === a1.x && b0.x === b1.x && Math.abs(a0.x - b0.x) < gap) sum += span(a0.y, a1.y, b0.y, b1.y);
+    }
+  }
+  return sum;
+}
+
 describe('conductor routing', () => {
   for (const build of [houseBoard, contactorMotor, reversingMotor]) {
     it(`keeps conductors off device bodies in ${build.name}`, () => {
@@ -40,6 +55,25 @@ describe('conductor routing', () => {
       expect(bad).toBe(0);
     });
   }
+  it('keeps conductors that share no terminal off each other', () => {
+    for (const t of TEMPLATES) {
+      const p = t.build();
+      const routes = routeAll(p.components, p.wires);
+      const ends = (w: (typeof p.wires)[number]) => [`${w.from.comp}:${w.from.terminal}`, `${w.to.comp}:${w.to.terminal}`];
+      let total = 0;
+      for (let i = 0; i < p.wires.length; i++) {
+        for (let j = i + 1; j < p.wires.length; j++) {
+          const wa = p.wires[i]!;
+          const wb = p.wires[j]!;
+          // Two conductors on one terminal necessarily leave it together.
+          if (ends(wa).some((e) => ends(wb).includes(e))) continue;
+          total += closeRun(routes.get(wa.id)!, routes.get(wb.id)!, 6);
+        }
+      }
+      // Only short unavoidable stretches next to closely spaced terminals.
+      expect(total, t.id).toBeLessThan(120);
+    }
+  });
   it('routes every template quickly', () => {
     for (const t of TEMPLATES) {
       const p = t.build();

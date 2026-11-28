@@ -196,3 +196,20 @@ add({
 "template.timed.name": ["Stair lights: time relay + contactor", "Schodiště: časové relé + stykač", "Сходи: реле часу + контактор", "Klatka: przekaźnik czasowy + stycznik", "Лестница: реле времени + контактор"],
 "template.timed.desc": ["Push buttons start an off-delay time relay that holds a contactor for 30 s.", "Tlačítka spustí relé se zpožděným odpadem, které drží stykač 30 s.", "Кнопки запускають реле із затримкою вимикання, що тримає контактор 30 с.", "Przyciski uruchamiają przekaźnik ze zwłoką wyłączenia, który trzyma stycznik 30 s.", "Кнопки запускают реле с задержкой отключения, которое держит контактор 30 с."],
 })
+
+# ---------------------------------------------------------------- wiring on site
+# Picking one of several conductors under a fingertip, and the wiring list used
+# to build the drawing for real, one conductor at a time.
+add({
+"canvas.pickWire": ["Which conductor?", "Který vodič?", "Який провідник?", "Który przewód?", "Какой проводник?"],
+"tab.wiring": ["Wiring", "Zapojení", "Монтаж", "Montaż", "Монтаж"],
+"wiring.title": ["Wiring list", "Seznam spojů", "Список з'єднань", "Lista połączeń", "Список соединений"],
+"wiring.hint": ["Device by device, top to bottom. Tap a conductor to find it on the drawing, tick it off once it is in place.", "Přístroj po přístroji, shora dolů. Klepnutím vodič najdete ve výkresu, po zapojení ho odškrtněte.", "Апарат за апаратом, згори донизу. Торкніться провідника, щоб знайти його на схемі, а після монтажу позначте.", "Aparat po aparacie, od góry do dołu. Dotknij przewodu, aby znaleźć go na schemacie, po podłączeniu odhacz.", "Аппарат за аппаратом, сверху вниз. Коснитесь проводника, чтобы найти его на схеме, после монтажа отметьте."],
+"wiring.progress": ["{{done}} of {{total}} connected", "Zapojeno {{done}} z {{total}}", "Змонтовано {{done}} з {{total}}", "Podłączono {{done}} z {{total}}", "Смонтировано {{done}} из {{total}}"],
+"wiring.reset": ["Clear ticks", "Zrušit značky", "Зняти позначки", "Wyczyść znaczniki", "Снять отметки"],
+"wiring.empty": ["No conductors yet.", "Zatím žádné vodiče.", "Поки немає провідників.", "Brak przewodów.", "Пока нет проводников."],
+"wiring.markDone": ["Mark as connected", "Označit jako zapojený", "Позначити як змонтований", "Oznacz jako podłączony", "Отметить как смонтированный"],
+"wiring.prev": ["Previous conductor", "Předchozí vodič", "Попередній провідник", "Poprzedni przewód", "Предыдущий проводник"],
+"wiring.next": ["Next conductor", "Další vodič", "Наступний провідник", "Następny przewód", "Следующий проводник"],
+"wiring.hideDone": ["Hide connected", "Skrýt zapojené", "Сховати змонтовані", "Ukryj podłączone", "Скрыть смонтированные"],
+})

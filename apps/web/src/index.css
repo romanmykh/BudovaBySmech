@@ -34,6 +34,8 @@
   --live-l3: #8e8e8e;
   --live-n: #2f6fd0;
   --live-pe: #2faa3c;
+  /* Edge drawn round a black conductor; not needed on a light canvas. */
+  --wire-edge-dark: transparent;
   color-scheme: light;
 }
 
@@ -62,6 +64,8 @@
   --live-l3: #9aa0a6;
   --live-n: #5a97e8;
   --live-pe: #4cc95e;
+  /* A black conductor on the dark canvas: keep it black, give it a light edge. */
+  --wire-edge-dark: #c9ced4;
   color-scheme: dark;
 }
 

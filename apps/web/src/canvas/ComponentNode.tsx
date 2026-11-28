@@ -20,6 +20,8 @@ export interface NodeProps {
   comp: ComponentInstance;
   selected: boolean;
   highlighted: boolean;
+  /** Not part of what is being looked at: drawn faintly. */
+  faded?: boolean;
   live: boolean;
   state: Record<string, any>;
   meas: Record<string, number>;
@@ -59,6 +61,7 @@ function ComponentNodeImpl(p: NodeProps): JSX.Element {
     <g
       data-comp={comp.id}
       className="cursor-move"
+      opacity={p.faded ? 0.35 : 1}
       onPointerDown={(e) => p.onPointerDownBody(e, comp.id)}
       onDoubleClick={(e) => p.onActivate(comp.id, e)}
     >

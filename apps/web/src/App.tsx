@@ -7,6 +7,7 @@ import { Inspector } from './components/Inspector.js';
 import { FaultPanel } from './components/FaultPanel.js';
 import { LogPanel } from './components/LogPanel.js';
 import { InstrumentPanel } from './components/InstrumentPanel.js';
+import { WiringPanel } from './components/WiringPanel.js';
 import { ReportPanel } from './components/ReportPanel.js';
 import { Dialogs } from './components/Dialogs.js';
 import { SchematicCanvas } from './canvas/SchematicCanvas.js';
@@ -39,7 +40,7 @@ export function App(): JSX.Element {
   const sidePanels = (
     <>
       <div className="flex shrink-0 border-b" style={{ borderColor: 'var(--border)' }}>
-        {(['inspector', 'faults', 'instruments', 'log'] as SidePanel[]).map((p) => (
+        {(['inspector', 'wiring', 'faults', 'instruments', 'log'] as SidePanel[]).map((p) => (
           <button
             key={p}
             className="btn btn-sm min-w-0 flex-1 justify-center truncate !rounded-none !border-0 !px-1 !text-[11px]"
@@ -47,6 +48,7 @@ export function App(): JSX.Element {
             onClick={() => ui.set('sidePanel', p)}
             title={t(
               p === 'inspector' ? 'inspector.title'
+              : p === 'wiring' ? 'wiring.title'
               : p === 'faults' ? 'fault.title'
               : p === 'instruments' ? 'inst.title'
               : 'log.title',
@@ -58,6 +60,7 @@ export function App(): JSX.Element {
       </div>
       <div className="min-h-0 flex-1 overflow-hidden">
         {ui.sidePanel === 'inspector' && <Inspector />}
+        {ui.sidePanel === 'wiring' && <WiringPanel />}
         {ui.sidePanel === 'faults' && <FaultPanel />}
         {ui.sidePanel === 'instruments' && <InstrumentPanel />}
         {ui.sidePanel === 'log' && <LogPanel />}

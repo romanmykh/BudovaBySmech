@@ -19,11 +19,22 @@ export const LEAD = 16;
 const PAD_SIDE = 8;
 const PAD_TOP = 13; // the label sits above the body
 const PAD_BOTTOM = 12; // ratings are printed below it
-/** Spacing between parallel conductors sharing a channel. */
-const LANE = 7;
+/**
+ * Spacing between parallel conductors sharing a channel. Wide enough that two
+ * neighbours read as two lines and a fingertip can tell them apart.
+ */
+export const LANE = 10;
+/** Runs closer than this to another conductor count as lying on top of it. */
+const NEAR = LANE - 2;
 const BEND_COST = 30;
-const OVERLAP_COST = 6; // per pixel run along another conductor
-const CROSS_COST = 4;
+/**
+ * Cost per pixel of running along another conductor. High enough that a detour
+ * of several lanes is always preferred to drawing one conductor over another.
+ */
+const OVERLAP_COST = 60;
+/** Two conductors of the same net may share a run, but are better kept apart. */
+const OVERLAP_SAME_NET = 14;
+const CROSS_COST = 6;
 
 export interface Obstacle extends Box {
   id: string;
@@ -80,19 +91,43 @@ export class Occupancy {
     }
   }
 
-  /** Length of a candidate run that lies along a conductor of another net. */
+  /**
+   * Weighted length of a candidate run that lies on, or too close beside, a
+   * conductor already drawn: full weight for another net, less for the same.
+   */
   overlap(horizontal: boolean, at: number, from: number, to: number, net: string): number {
-    const list = (horizontal ? this.h : this.v).get(Math.round(at));
-    if (!list) return 0;
+    const map = horizontal ? this.h : this.v;
+    const keys = this.sortedKeys(horizontal);
+    const base = Math.round(at);
     const lo = Math.min(from, to);
     const hi = Math.max(from, to);
     let sum = 0;
-    for (const [a, b, n] of list) {
-      if (n === net) continue;
-      const o = Math.min(hi, b) - Math.max(lo, a);
-      if (o > 0) sum += o;
+    for (let i = lowerBound(keys, base - NEAR); i < keys.length && keys[i]! <= base + NEAR; i++) {
+      const key = keys[i]!;
+      // Exactly on top is worst; a near miss still reads as one thick line.
+      const k = key === base ? 1 : 0.6;
+      for (const [a, b, n] of map.get(key)!) {
+        const o = Math.min(hi, b) - Math.max(lo, a);
+        if (o > 0) sum += o * k * (n === net ? OVERLAP_SAME_NET : OVERLAP_COST);
+      }
     }
     return sum;
+  }
+
+  /** Sorted constant coordinates of the horizontal (or vertical) runs. */
+  private sortedKeys(horizontal: boolean): number[] {
+    if (horizontal) return (this.keysH ??= [...this.h.keys()].sort((x, y) => x - y));
+    return (this.keysV ??= [...this.v.keys()].sort((x, y) => x - y));
+  }
+
+  /** Free lanes beside conductors already in a region, as candidate grid lines. */
+  lanes(horizontal: boolean, lo: number, hi: number): number[] {
+    const out: number[] = [];
+    for (const k of (horizontal ? this.h : this.v).keys()) {
+      if (k < lo || k > hi) continue;
+      out.push(k - LANE, k + LANE);
+    }
+    return out;
   }
 
   private keysV: number[] | null = null;
@@ -103,26 +138,26 @@ export class Occupancy {
     const lo = Math.min(from, to);
     const hi = Math.max(from, to);
     const map = horizontal ? this.v : this.h;
-    let keys = horizontal ? this.keysV : this.keysH;
-    if (!keys) {
-      keys = [...map.keys()].sort((x, y) => x - y);
-      if (horizontal) this.keysV = keys;
-      else this.keysH = keys;
-    }
-    // first key > lo
-    let l = 0;
-    let r = keys.length;
-    while (l < r) {
-      const m = (l + r) >> 1;
-      if (keys[m]! <= lo) l = m + 1;
-      else r = m;
-    }
+    const keys = this.sortedKeys(!horizontal);
+    const l = lowerBound(keys, lo + 1);
     let n = 0;
     for (let i = l; i < keys.length && keys[i]! < hi; i++) {
       for (const [a, b, nn] of map.get(keys[i]!)!) if (nn !== net && a < at && b > at) n++;
     }
     return n;
   }
+}
+
+/** Index of the first element not less than v. */
+function lowerBound(arr: number[], v: number): number {
+  let l = 0;
+  let r = arr.length;
+  while (l < r) {
+    const m = (l + r) >> 1;
+    if (arr[m]! < v) l = m + 1;
+    else r = m;
+  }
+  return l;
 }
 
 function uniqSorted(vals: number[]): number[] {
@@ -201,6 +236,7 @@ export function routeAround(
     if (inside(r, s) || inside(r, t)) continue;
     rects.push(r);
   }
+  const core = { ...region };
   // Grow the region so a detour around a large device is possible.
   for (const r of rects) {
     region.x1 = Math.min(region.x1, r.x1 - LANE * 3);
@@ -216,15 +252,23 @@ export function routeAround(
     yv.push(r.y1, r.y2, r.y1 - LANE, r.y2 + LANE, r.y1 - 2 * LANE, r.y2 + 2 * LANE);
   }
   // Lanes beside the ends, so a conductor can run alongside a neighbour.
-  for (const d of [-LANE, LANE, -2 * LANE, 2 * LANE]) {
+  for (const d of [-LANE, LANE, -2 * LANE, 2 * LANE, -3 * LANE, 3 * LANE]) {
     xv.push(s.x + d, t.x + d);
     yv.push(s.y + d, t.y + d);
   }
-  const xs = uniqSorted(xv);
-  const ys = uniqSorted(yv);
+  // And lanes beside every conductor already drawn here, so a new one can run
+  // next to it instead of on top of it.
+  if (occ) {
+    xv.push(...occ.lanes(false, core.x1, core.x2));
+    yv.push(...occ.lanes(true, core.y1, core.y2));
+  }
+  const inX = (v: number) => v >= region.x1 && v <= region.x2;
+  const inY = (v: number) => v >= region.y1 && v <= region.y2;
+  const xs = uniqSorted(xv.filter(inX));
+  const ys = uniqSorted(yv.filter(inY));
   const nx = xs.length;
   const ny = ys.length;
-  if (nx * ny > 40000) return null;
+  if (nx * ny > 90000) return null;
 
   // Blocked grid edges. hBlock[j*nx+i]: edge (i,j)-(i+1,j); vBlock[j*nx+i]: edge (i,j)-(i,j+1).
   const hBlock = new Uint8Array(nx * ny);
@@ -332,7 +376,7 @@ export function routeAround(
         const at = horizontal ? ys[j]! : xs[i]!;
         const a = horizontal ? xs[i]! : ys[j]!;
         const b = horizontal ? xs[ni]! : ys[nj]!;
-        cost += occ.overlap(horizontal, at, a, b, net) * OVERLAP_COST;
+        cost += occ.overlap(horizontal, at, a, b, net);
         cost += occ.crossings(horizontal, at, a, b, net) * CROSS_COST;
       }
       const nxt = idx(ni, nj, nd);

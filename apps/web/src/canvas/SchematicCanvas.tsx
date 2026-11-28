@@ -1,17 +1,19 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type JSX } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
-  getDef, effectiveProps, terminalsOf, type ConductorRole, type Point,
+  getDef, terminalsOf, roleColor, type ConductorRole, type Point,
 } from '@budova/engine';
 import { useProject } from '../store/project.js';
 import { useSim } from '../store/sim.js';
 import { useUi } from '../store/ui.js';
 import { ComponentNode } from './ComponentNode.js';
-import { WireLayer } from './WireLayer.js';
+import { WireLayer, WireEndTags } from './WireLayer.js';
 import {
-  boxOf, contentBounds, snap, terminalPositions, terminalsCompatible, routeWire, pathOf,
+  boxOf, contentBounds, snap, terminalPositions, terminalsCompatible, routeWire, routeAll, pathOf,
   type Box,
 } from './geometry.js';
+import { wiresNear, endLabel } from './wireInfo.js';
+import { WireSwatch } from './WireSwatch.js';
 import { Minimap } from './Minimap.js';
 import { AUTO_ROLE, inferRole } from './autoRole.js';
 import { setViewCenter, onFocusRequest } from './viewport.js';
@@ -35,7 +37,18 @@ interface Drag {
   bendIndex?: number;
   annotationId?: string;
   moved: boolean;
+  /** Started by a finger: a larger jitter is tolerated before it counts as a drag. */
+  touch?: boolean;
 }
+
+/** What a finger landed on; acted upon only if it lifts without dragging. */
+type Tap = { kind: 'terminal'; comp: string; terminal: string } | { kind: 'comp'; id: string };
+
+/** Marks a pointer-down that a child has claimed as a tap, so its parents leave it alone. */
+const claimTap = (e: React.PointerEvent) => {
+  (e.nativeEvent as any).budovaTap = true;
+};
+const isClaimed = (e: React.PointerEvent) => !!(e.nativeEvent as any).budovaTap;
 
 export function SchematicCanvas(): JSX.Element {
   const { t } = useTranslation();
@@ -62,6 +75,27 @@ export function SchematicCanvas(): JSX.Element {
   const drag = useRef<Drag | null>(null);
   /** True while a device or a bend is being dragged, for cheap conductor routes. */
   const [dragging, setDragging] = useState(false);
+  const tap = useRef<Tap | null>(null);
+  /** Several conductors under one fingertip: the user picks from a list. */
+  const [choice, setChoice] = useState<string[] | null>(null);
+
+  /*
+   * Routes of every conductor. Routing is the costly part of drawing, so it is
+   * redone only when something that moves a conductor changes, not when, say,
+   * a cross-section or a role is edited.
+   */
+  const routeCache = useRef<{ key: string; routes: Map<string, Point[]> } | null>(null);
+  const routes = useMemo(() => {
+    const key = JSON.stringify([
+      dragging,
+      project.components.map((c) => [c.id, c.type, c.x, c.y, c.rot, c.mirror, c.props]),
+      project.wires.map((w) => [w.id, w.from, w.to, w.points]),
+    ]);
+    if (routeCache.current?.key === key) return routeCache.current.routes;
+    const r = routeAll(project.components, project.wires, !dragging);
+    routeCache.current = { key, routes: r };
+    return r;
+  }, [project.components, project.wires, dragging]);
 
   /* ---------------- coordinate helpers ---------------- */
 
@@ -163,6 +197,12 @@ export function SchematicCanvas(): JSX.Element {
 
   const onTerminalClick = useCallback(
     (e: React.PointerEvent, compId: string, terminalId: string) => {
+      if (e.pointerType === 'touch') {
+        // A finger may be starting to pan: decide when it lifts.
+        claimTap(e);
+        tap.current = { kind: 'terminal', comp: compId, terminal: terminalId };
+        return;
+      }
       e.stopPropagation();
       if (e.button !== 0) return;
       if (pending) completeWire(compId, terminalId);
@@ -175,15 +215,15 @@ export function SchematicCanvas(): JSX.Element {
 
   const onPointerDownBody = useCallback(
     (e: React.PointerEvent, id: string) => {
-      if (e.button !== 0) return;
+      if (e.button !== 0 || isClaimed(e)) return;
       // While placing a note, a click belongs to the canvas even when it lands
       // on top of a device.
       if (ui.mode === 'text') return;
-      e.stopPropagation();
       // In live mode a click operates the device instead of selecting it.
       const comp = project.components.find((c) => c.id === id);
       const def = comp ? getDef(comp.type) : undefined;
       if (running && def?.interactive && def.interactive !== 'none' && !e.shiftKey && !e.altKey) {
+        e.stopPropagation();
         if (def.interactive === 'button') {
           operate(id, 'press');
           const up = () => {
@@ -203,9 +243,19 @@ export function SchematicCanvas(): JSX.Element {
         }
         return;
       }
+      const finger = e.pointerType === 'touch';
+      if (finger && !selection.includes(id)) {
+        // With a finger, a device is moved only once it is selected: otherwise
+        // every attempt to pan across a busy drawing would drag a device along.
+        // The finger pans; a tap selects the device when it lifts.
+        claimTap(e);
+        tap.current = { kind: 'comp', id };
+        return;
+      }
+      e.stopPropagation();
       if (!selection.includes(id)) store.getState().toggleSelect(id, e.shiftKey);
       store.getState().beginGesture();
-      drag.current = { kind: 'move', startX: e.clientX, startY: e.clientY, lastX: e.clientX, lastY: e.clientY, moved: false };
+      drag.current = { kind: 'move', startX: e.clientX, startY: e.clientY, lastX: e.clientX, lastY: e.clientY, moved: false, touch: finger };
       (e.target as Element).setPointerCapture?.(e.pointerId);
     },
     [project.components, running, operate, selection, store, ui.mode, toWorld],
@@ -218,7 +268,10 @@ export function SchematicCanvas(): JSX.Element {
       // mouse idiom and would make the drawing impossible to move.
       const isPan = e.button === 1 || ui.mode === 'pan' || e.altKey || (isTouch && e.pointerType !== 'mouse');
       if (isPan) {
-        drag.current = { kind: 'pan', startX: e.clientX, startY: e.clientY, lastX: e.clientX, lastY: e.clientY, moved: false };
+        drag.current = {
+          kind: 'pan', startX: e.clientX, startY: e.clientY, lastX: e.clientX, lastY: e.clientY, moved: false,
+          touch: e.pointerType === 'touch',
+        };
         return;
       }
       if (e.button !== 0) return;
@@ -254,9 +307,15 @@ export function SchematicCanvas(): JSX.Element {
       setCursor(w);
       const d = drag.current;
       if (!d) return;
+      if (!d.moved) {
+        // Nothing happens until the pointer has really travelled: a fingertip
+        // wobbles a few pixels on every tap.
+        const threshold = d.touch ? 9 : 2;
+        if (Math.abs(e.clientX - d.startX) <= threshold && Math.abs(e.clientY - d.startY) <= threshold) return;
+        d.moved = true;
+      }
       const dx = e.clientX - d.lastX;
       const dy = e.clientY - d.lastY;
-      if (Math.abs(e.clientX - d.startX) > 2 || Math.abs(e.clientY - d.startY) > 2) d.moved = true;
       d.lastX = e.clientX;
       d.lastY = e.clientY;
 
@@ -296,11 +355,63 @@ export function SchematicCanvas(): JSX.Element {
     [toWorld, view.zoom, store, project.wires, ui.snap, dragging],
   );
 
+  /** A finger lifted without dragging: act on what it was over. */
+  const handleTap = useCallback(
+    (clientX: number, clientY: number) => {
+      const tp = tap.current;
+      tap.current = null;
+      const at = toWorld(clientX, clientY);
+      if (ui.mode === 'text') {
+        store.getState().addAnnotation({
+          kind: 'text', x: snap(at.x, ui.snap), y: snap(at.y, ui.snap), text: '', fontSize: 13, view: 'schematic',
+        });
+        ui.set('mode', 'select');
+        return;
+      }
+      if (tp?.kind === 'terminal') {
+        setChoice(null);
+        if (pending) completeWire(tp.comp, tp.terminal);
+        else setPending({ comp: tp.comp, terminal: tp.terminal });
+        return;
+      }
+      if (pending) {
+        setPending(null);
+        return;
+      }
+      if (tp?.kind === 'comp') {
+        setChoice(null);
+        store.getState().select([tp.id]);
+        return;
+      }
+      // Conductors are thin and often run side by side: find every one within
+      // a fingertip of the tap rather than trusting whichever is drawn on top.
+      const near = wiresNear(routes, at, 16 / view.zoom);
+      if (!near.length) {
+        setChoice(null);
+        store.getState().clearSelection();
+        return;
+      }
+      const best = near[0]!;
+      const rivals = near.filter((n) => n.d - best.d < 5 / view.zoom);
+      if (rivals.length === 1) {
+        setChoice(null);
+        store.getState().select([], [best.id], []);
+        return;
+      }
+      setChoice(rivals.slice(0, 8).map((n) => n.id));
+    },
+    [toWorld, ui, store, pending, completeWire, routes, view.zoom],
+  );
+
   const onPointerUp = useCallback((e?: React.PointerEvent) => {
     const d = drag.current;
     drag.current = null;
     setDragging(false);
     if (!d) return;
+    if (d.kind === 'pan' && d.touch && !d.moved && e?.type === 'pointerup') {
+      handleTap(e.clientX, e.clientY);
+      return;
+    }
     if (d.kind === 'move') {
       if (d.moved) {
         // Snap the whole selection to the grid once, at the end of the drag.
@@ -343,7 +454,7 @@ export function SchematicCanvas(): JSX.Element {
       store.getState().select(hits);
     }
     setMarquee(null);
-  }, [store, ui.snap, marquee, project.components]);
+  }, [store, ui.snap, marquee, project.components, handleTap]);
 
   /*
    * Two-finger gestures are tracked in the capture phase. A finger that lands on
@@ -353,6 +464,7 @@ export function SchematicCanvas(): JSX.Element {
    */
   const onPointerDownCapture = useCallback(
     (e: React.PointerEvent) => {
+      if (pointers.current.size === 0) tap.current = null;
       pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
       if (pointers.current.size === 2) {
         const [a, b] = [...pointers.current.values()];
@@ -366,6 +478,7 @@ export function SchematicCanvas(): JSX.Element {
           store.getState().cancelGesture();
         }
         drag.current = null;
+        tap.current = null;
         setMarquee(null);
         setPending(null);
         e.stopPropagation();
@@ -437,7 +550,10 @@ export function SchematicCanvas(): JSX.Element {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setPending(null);
+      if (e.key === 'Escape') {
+        setPending(null);
+        setChoice(null);
+      }
       if (e.key === '0' && (e.ctrlKey || e.metaKey)) {
         e.preventDefault();
         fit();
@@ -455,6 +571,39 @@ export function SchematicCanvas(): JSX.Element {
     if (!c) return null;
     return terminalPositions(c).find((x) => x.id === pending.terminal) ?? null;
   }, [pending, project.components]);
+
+  /*
+   * What is being looked at. With a conductor selected, everything else fades
+   * so that it can be followed from end to end; with a device selected, the
+   * conductors that land on it stand out.
+   */
+  const focus = useMemo(() => {
+    if (pending) return null;
+    if (choice) return new Set(choice);
+    if (selectedWires.length) return new Set(selectedWires);
+    if (selection.length && selection.length <= 3) {
+      const s = new Set(selection);
+      return new Set(project.wires.filter((w) => s.has(w.from.comp) || s.has(w.to.comp)).map((w) => w.id));
+    }
+    return null;
+  }, [pending, choice, selectedWires, selection, project.wires]);
+  const focusComps = useMemo(() => {
+    if (!focus) return null;
+    const s = new Set(selection);
+    for (const w of project.wires) {
+      if (focus.has(w.id)) {
+        s.add(w.from.comp);
+        s.add(w.to.comp);
+      }
+    }
+    return s;
+  }, [focus, selection, project.wires]);
+
+  // A conductor chosen from elsewhere (the wiring list, the step buttons) is
+  // no longer one of several under the finger.
+  useEffect(() => {
+    setChoice(null);
+  }, [selectedWires]);
 
   const gridSize = 10 * view.zoom;
   const showGridDots = ui.showGrid && gridSize > 4;
@@ -559,6 +708,10 @@ export function SchematicCanvas(): JSX.Element {
 
           <WireLayer
             project={project}
+            routes={routes}
+            focus={focus}
+            touch={isTouch}
+            zoom={view.zoom}
             wireI={results.wireI}
             selected={selectedWires}
             highlighted={ui.highlightWires}
@@ -568,6 +721,8 @@ export function SchematicCanvas(): JSX.Element {
             showCurrents={running && view.zoom > 0.95}
             onSelect={(e, id) => {
               if (ui.mode === 'text') return;
+              // A finger is resolved on lift-off, against every conductor nearby.
+              if (e.pointerType === 'touch') return;
               e.stopPropagation();
               store.getState().select([], [id], []);
             }}
@@ -620,6 +775,7 @@ export function SchematicCanvas(): JSX.Element {
               comp={c}
               selected={selection.includes(c.id)}
               highlighted={ui.highlight.includes(c.id)}
+              faded={!!focusComps && !focusComps.has(c.id)}
               live={running}
               state={results.state[c.id] ?? {}}
               meas={results.meas[c.id] ?? {}}
@@ -633,6 +789,8 @@ export function SchematicCanvas(): JSX.Element {
               onActivate={(id) => store.getState().select([id])}
             />
           ))}
+
+          <WireEndTags project={project} routes={routes} selected={selectedWires} zoom={view.zoom} />
 
           {/* conductor being drawn */}
           {pendingPos && (
@@ -670,7 +828,45 @@ export function SchematicCanvas(): JSX.Element {
         </g>
       </svg>
 
-      {pending && (
+      {choice && (
+        <div
+          className="fade-in absolute inset-x-2 bottom-14 z-20 mx-auto max-w-md overflow-hidden rounded-lg shadow-lg no-print"
+          style={{ background: 'var(--bg-panel)', border: '1px solid var(--border)' }}
+        >
+          <div className="flex items-center border-b px-2.5 py-1.5" style={{ borderColor: 'var(--border)' }}>
+            <span className="sect-title">{t('canvas.pickWire')}</span>
+            <button className="btn btn-sm ml-auto" onClick={() => setChoice(null)} aria-label={t('action.close')}>
+              ✕
+            </button>
+          </div>
+          <div className="max-h-[40vh] overflow-y-auto">
+            {choice.map((id) => {
+              const w = project.wires.find((x) => x.id === id);
+              if (!w) return null;
+              return (
+                <button
+                  key={id}
+                  className="flex w-full items-center gap-2 border-b px-2.5 py-2.5 text-left text-[13px] last:border-b-0 active:bg-[var(--bg-active)]"
+                  style={{ borderColor: 'var(--border)' }}
+                  onClick={() => {
+                    store.getState().select([], [id], []);
+                    setChoice(null);
+                  }}
+                >
+                  <WireSwatch color={roleColor(w)} pe={w.role === 'PE' || w.role === 'PEN'} />
+                  <span className="shrink-0 font-semibold">{w.role}</span>
+                  <span className="dim shrink-0 mono text-[11px]">{w.csa} mm²</span>
+                  <span className="min-w-0 truncate">
+                    {endLabel(project, w.from, t)} → {endLabel(project, w.to, t)}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {pending && !choice && (
         <div className="pointer-events-none absolute bottom-16 left-1/2 max-w-[90vw] -translate-x-1/2 rounded px-3 py-1.5 text-center text-xs shadow"
              style={{ background: 'var(--bg-panel)', border: '1px solid var(--border)' }}>
           {t('canvas.wireHint')} · {t('canvas.wireCancel')}
@@ -719,3 +915,4 @@ export function SchematicCanvas(): JSX.Element {
     </div>
   );
 }
+

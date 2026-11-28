@@ -1,5 +1,10 @@
-import { type JSX } from 'react';
+import { useEffect, useMemo, type JSX } from 'react';
 import { useTranslation } from 'react-i18next';
+import { roleColor } from '@budova/engine';
+import { useProgress } from '../store/progress.js';
+import { wiringOrder, endLabel } from '../canvas/wireInfo.js';
+import { WireSwatch } from '../canvas/WireSwatch.js';
+import { focusWire } from '../canvas/focus.js';
 import { useProject } from '../store/project.js';
 import { useSim } from '../store/sim.js';
 import { useUi } from '../store/ui.js';
@@ -18,6 +23,11 @@ export function SelectionBar(): JSX.Element | null {
   const store = useProject;
   const isTouch = useIsTouch();
   const btn = isTouch ? 'btn btn-touch !px-2.5' : 'btn btn-sm';
+  const progress = useProgress();
+  useEffect(() => {
+    useProgress.getState().use(project.id);
+  }, [project.id]);
+  const order = useMemo(() => wiringOrder(project), [project]);
 
   const openProps = () => {
     const ui = useUi.getState();
@@ -25,6 +35,59 @@ export function SelectionBar(): JSX.Element | null {
     if (window.matchMedia('(max-width: 900px)').matches) ui.set('drawer', 'side');
     else ui.set('inspectorOpen', true);
   };
+
+  // One conductor: where it goes, and a way to walk through all of them in the
+  // order they are installed on site.
+  if (selection.length === 0 && selectedWires.length === 1) {
+    const idx = order.findIndex((o) => o.wire.id === selectedWires[0]);
+    const cur = order[idx];
+    if (cur) {
+      const w = cur.wire;
+      const done = progress.done.has(w.id);
+      const go = (step: number) => {
+        const next = order[(idx + step + order.length) % order.length];
+        if (!next) return;
+        store.getState().select([], [next.wire.id], []);
+        focusWire(next.wire.id);
+      };
+      return (
+        <div
+          className="fade-in absolute left-1/2 top-2 z-10 w-[min(96vw,34rem)] -translate-x-1/2 rounded-lg px-1.5 py-1 shadow-md no-print"
+          style={{ background: 'var(--bg-panel)', border: '1px solid var(--border)' }}
+        >
+          <div className="flex items-center gap-1.5 px-1 pb-1 text-[12px]">
+            <WireSwatch color={roleColor(w)} pe={w.role === 'PE' || w.role === 'PEN'} />
+            <b className="shrink-0">{w.role}</b>
+            <span className="dim shrink-0 mono text-[11px]">{w.csa} mm² · {w.length} m</span>
+            <span className="min-w-0 truncate">
+              <b>{endLabel(project, cur.a, t)}</b> → <b>{endLabel(project, cur.b, t)}</b>
+            </span>
+          </div>
+          <div className="flex items-center gap-1 overflow-x-auto">
+            <button className={btn} onClick={() => go(-1)} title={t('wiring.prev')} aria-label={t('wiring.prev')}>◀</button>
+            <span className="faint shrink-0 px-0.5 text-[11px] mono">{idx + 1}/{order.length}</span>
+            <button className={btn} onClick={() => go(1)} title={t('wiring.next')} aria-label={t('wiring.next')}>▶</button>
+            <button
+              className={btn}
+              data-on={done}
+              onClick={() => progress.toggle(w.id)}
+              title={t('wiring.markDone')}
+              aria-label={t('wiring.markDone')}
+            >
+              ✓
+            </button>
+            <span className="flex-1" />
+            <button className={btn} onClick={openProps}>{t('tab.inspector')}</button>
+            {!running && (
+              <button className={`${btn} btn-danger`} onClick={() => store.getState().deleteSelection()} title="Del" aria-label={t('action.delete')}>
+                ✕
+              </button>
+            )}
+          </div>
+        </div>
+      );
+    }
+  }
 
   // One device or conductor: the actions a thumb needs, without hunting in menus.
   if (selection.length === 1 || (selection.length === 0 && selectedWires.length > 0)) {

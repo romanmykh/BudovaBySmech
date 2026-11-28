@@ -2,7 +2,7 @@ import { create } from 'zustand';
 
 export type EditorMode = 'select' | 'wire' | 'pan' | 'text';
 export type MainView = 'schematic' | 'panel' | 'report';
-export type SidePanel = 'inspector' | 'faults' | 'log' | 'instruments';
+export type SidePanel = 'inspector' | 'wiring' | 'faults' | 'log' | 'instruments';
 
 const THEME_KEY = 'budova.theme';
 

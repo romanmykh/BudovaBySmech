@@ -5,6 +5,8 @@ dist/
 *.sqlite
 *.sqlite3
 data/
+# ...but the symbol directory ships its generated data
+!apps/symbols/data/
 .DS_Store
 coverage/
 
